@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <title>Inventario - Front simple</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 20px; }
+    .hidden { display: none; }
+    input, button { padding: 6px; margin: 4px 0; }
+    table { border-collapse: collapse; width: 100%; margin-top: 10px; }
+    th, td { border: 1px solid #ccc; padding: 6px; text-align: left; }
+    th { background: #eee; }
+    .error { color: red; }
+    .success { color: green; }
+  </style>
+</head>
+<body>
+  <h2>Inventario</h2>
+
+  <!-- Seccion de login -->
+  <div id="login-section">
+    <h3>Login</h3>
+    <div id="login-message" class="error"></div>
+    <label>Usuario</label><br>
+    <input type="text" id="login-username"><br>
+    <label>Password</label><br>
+    <input type="password" id="login-password"><br>
+    <button onclick="doLogin()">Ingresar</button>
+  </div>
+
+  <!-- Seccion de productos -->
+  <div id="products-section" class="hidden">
+    <div>
+      <span id="user-info"></span>
+      <button onclick="logout()">Cerrar sesion</button>
+    </div>
+
+    <h3>Productos</h3>
+    <div id="products-message"></div>
+
+    <table id="products-table">
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>Nombre</th>
+          <th>Descripcion</th>
+          <th>Precio</th>
+          <th>Stock</th>
+          <th>Acciones</th>
+        </tr>
+      </thead>
+      <tbody>
+        <!-- filas dinamicas -->
+      </tbody>
+    </table>
+
+    <h4>Nuevo producto (solo ADMIN / EDITOR)</h4>
+    <div id="create-message" class="error"></div>
+    <label>Nombre</label><br>
+    <input type="text" id="prod-nombre"><br>
+    <label>Descripcion</label><br>
+    <input type="text" id="prod-descripcion"><br>
+    <label>Precio</label><br>
+    <input type="number" step="0.01" id="prod-precio"><br>
+    <label>Stock</label><br>
+    <input type="number" id="prod-stock" value="0"><br>
+    <button onclick="createProduct()">Crear producto</button>
+  </div>
+
+  <script>
+    const AUTH_URL = "http://localhost:5001";
+    const PRODUCT_URL = "http://localhost:5002";
+
+    function getToken() {
+      return localStorage.getItem("token");
+    }
+
+    function getRole() {
+      return localStorage.getItem("role");
+    }
+
+    function setSession(token, role) {
+      localStorage.setItem("token", token);
+      localStorage.setItem("role", role);
+    }
+
+    function clearSession() {
+      localStorage.removeItem("token");
+      localStorage.removeItem("role");
+    }
+
+    // Mostrar seccion correcta al cargar
+    window.onload = function() {
+      const token = getToken();
+      if (token) {
+        showProductsSection();
+        loadProducts();
+      } else {
+        showLoginSection();
+      }
+    };
+
+    function showLoginSection() {
+      document.getElementById("login-section").classList.remove("hidden");
+      document.getElementById("products-section").classList.add("hidden");
+    }
+
+    function showProductsSection() {
+      document.getElementById("login-section").classList.add("hidden");
+      document.getElementById("products-section").classList.remove("hidden");
+
+      const role = getRole();
+      document.getElementById("user-info").innerText = "Sesion: " + role;
+    }
+
+    async function doLogin() {
+      const username = document.getElementById("login-username").value;
+      const password = document.getElementById("login-password").value;
+      const msgDiv = document.getElementById("login-message");
+      msgDiv.innerText = "";
+
+      try {
+        const res = await fetch(AUTH_URL + "/auth/login", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({ username, password })
+        });
+
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          msgDiv.innerText = err.message || "Error en login";
+          return;
+        }
+
+        const data = await res.json();
+        setSession(data.access_token, data.role || "");
+        showProductsSection();
+        loadProducts();
+      } catch (err) {
+        msgDiv.innerText = "Error de red";
+        console.error(err);
+      }
+    }
+
+    function logout() {
+      clearSession();
+      showLoginSection();
+    }
+
+    async function loadProducts() {
+      const token = getToken();
+      const msg = document.getElementById("products-message");
+      msg.innerText = "";
+      const tbody = document.querySelector("#products-table tbody");
+      tbody.innerHTML = "";
+
+      if (!token) {
+        msg.innerText = "No hay token, inicie sesion";
+        return;
+      }
+
+      try {
+        const res = await fetch(PRODUCT_URL + "/products", {
+          headers: {
+            "Authorization": "Bearer " + token
+          }
+        });
+
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          msg.innerText = err.message || "Error al cargar productos";
+          return;
+        }
+
+        const productos = await res.json();
+        productos.forEach(p => {
+          const tr = document.createElement("tr");
+          tr.innerHTML = `
+            <td>${p.id}</td>
+            <td>${p.nombre}</td>
+            <td>${p.descripcion || ""}</td>
+            <td>${p.precio}</td>
+            <td>${p.stock}</td>
+            <td>
+              <button onclick="deleteProduct(${p.id})">Eliminar</button>
+            </td>
+          `;
+          tbody.appendChild(tr);
+        });
+      } catch (err) {
+        msg.innerText = "Error de red";
+        console.error(err);
+      }
+    }
+
+    async function createProduct() {
+      const token = getToken();
+      const role = getRole();
+      const msg = document.getElementById("create-message");
+      msg.innerText = "";
+
+      if (!token) {
+        msg.innerText = "No hay token";
+        return;
+      }
+
+      // Solo ADMIN o EDITOR
+      if (role !== "ADMIN" && role !== "EDITOR") {
+        msg.innerText = "No tiene permiso para crear productos";
+        return;
+      }
+
+      const nombre = document.getElementById("prod-nombre").value;
+      const descripcion = document.getElementById("prod-descripcion").value;
+      const precio = parseFloat(document.getElementById("prod-precio").value);
+      const stock = parseInt(document.getElementById("prod-stock").value || "0");
+
+      if (!nombre || isNaN(precio)) {
+        msg.innerText = "Nombre y precio son obligatorios";
+        return;
+      }
+
+      try {
+        const res = await fetch(PRODUCT_URL + "/products", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Authorization": "Bearer " + token
+          },
+          body: JSON.stringify({
+            nombre,
+            descripcion,
+            precio,
+            stock
+          })
+        });
+
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          msg.innerText = err.message || "Error al crear producto";
+          return;
+        }
+
+        // limpiar formulario y recargar lista
+        document.getElementById("prod-nombre").value = "";
+        document.getElementById("prod-descripcion").value = "";
+        document.getElementById("prod-precio").value = "";
+        document.getElementById("prod-stock").value = "0";
+        msg.innerText = "";
+        loadProducts();
+      } catch (err) {
+        msg.innerText = "Error de red";
+        console.error(err);
+      }
+    }
+
+    async function deleteProduct(id) {
+      const token = getToken();
+      const role = getRole();
+      const msg = document.getElementById("products-message");
+      msg.innerText = "";
+
+      if (!token) {
+        msg.innerText = "No hay token";
+        return;
+      }
+
+      if (role !== "ADMIN") {
+        msg.innerText = "Solo ADMIN puede eliminar productos";
+        return;
+      }
+
+      if (!confirm("Seguro que desea eliminar el producto " + id + "?")) {
+        return;
+      }
+
+      try {
+        const res = await fetch(PRODUCT_URL + "/products/" + id, {
+          method: "DELETE",
+          headers: {
+            "Authorization": "Bearer " + token
+          }
+        });
+
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          msg.innerText = err.message || "Error al eliminar producto";
+          return;
+        }
+
+        loadProducts();
+      } catch (err) {
+        msg.innerText = "Error de red";
+        console.error(err);
+      }
+    }
+  </script>
+</body>
+</html>
